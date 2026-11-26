@@ -127,7 +127,12 @@ class Api extends ChangeNotifier {
         return (_decode(r) as List).cast<Map<String, dynamic>>();
       });
 
-  Uri cvUri(String applicationId) => Uri.parse('$baseUrl/applications/$applicationId/cv?token=$token');
+  /// Scarica il curriculum (solo l'azienda proprietaria dell'annuncio può farlo).
+  Future<Uint8List> downloadCv(String applicationId) => _wrap(() async {
+        final r = await http.get(Uri.parse('$baseUrl/applications/$applicationId/cv'), headers: _auth);
+        if (r.statusCode != 200) _decode(r);
+        return r.bodyBytes;
+      });
 
   // R6
   Future<void> apply(String jobId, Map<String, String> fields, String cvPath, String cvName) => _wrap(() async {

@@ -1,6 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:pdfx/pdfx.dart';
 
 import 'api.dart';
 
@@ -232,7 +234,7 @@ class _ApplyScreenState extends State<ApplyScreen> {
   Future<void> _pick() async {
     final r = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: ['pdf', 'doc', 'docx', 'txt'],
+      allowedExtensions: ['pdf'],
     );
     if (r != null && r.files.single.path != null) setState(() => _cv = r.files.single);
   }
@@ -633,6 +635,34 @@ class ApplicationsScreen extends StatelessWidget {
       );
 }
 
+class CvViewerScreen extends StatefulWidget {
+  final String name;
+  final Uint8List bytes;
+  const CvViewerScreen({super.key, required this.name, required this.bytes});
+  @override
+  State<CvViewerScreen> createState() => _CvViewerScreenState();
+}
+
+class _CvViewerScreenState extends State<CvViewerScreen> {
+  late final PdfControllerPinch _controller =
+      PdfControllerPinch(document: PdfDocument.openData(widget.bytes));
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text(widget.name)),
+        body: PdfViewPinch(
+          controller: _controller,
+          onDocumentError: (e) => snack(context, 'Impossibile aprire il PDF'),
+        ),
+      );
+}
+
 class ApplicationDetailScreen extends StatelessWidget {
   final Map<String, dynamic> app;
   const ApplicationDetailScreen({super.key, required this.app});
@@ -642,8 +672,13 @@ class ApplicationDetailScreen extends StatelessWidget {
       : ListTile(title: Text(label, style: const TextStyle(fontSize: 12)), subtitle: Text(value, style: const TextStyle(fontSize: 16)));
 
   Future<void> _openCv(BuildContext context) async {
-    final ok = await launchUrl(Api.instance.cvUri(app['id']), mode: LaunchMode.externalApplication);
-    if (!ok && context.mounted) snack(context, 'Impossibile aprire il curriculum');
+    try {
+      final bytes = await Api.instance.downloadCv(app['id']);
+      if (!context.mounted) return;
+      Navigator.push(context, MaterialPageRoute(builder: (_) => CvViewerScreen(name: app['cvName'], bytes: bytes)));
+    } on ApiException catch (e) {
+      if (context.mounted) snack(context, e.message);
+    }
   }
 
   @override
