@@ -24,6 +24,13 @@ class Api extends ChangeNotifier {
 
   bool get loggedIn => token != null;
 
+  /// Incrementato quando i dati cambiano: gli elenchi si ricaricano.
+  int revision = 0;
+  void bump() {
+    revision++;
+    notifyListeners();
+  }
+
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
     baseUrl = _prefs.getString('baseUrl') ?? baseUrl;
@@ -106,6 +113,7 @@ class Api extends ChangeNotifier {
             headers: _jsonHeaders,
             body: jsonEncode({'title': title, 'description': description, 'location': location}));
         _decode(r);
+        bump();
       });
 
   // R7
@@ -128,5 +136,6 @@ class Api extends ChangeNotifier {
           ..files.add(await http.MultipartFile.fromPath('cv', cvPath, filename: cvName));
         final r = await http.Response.fromStream(await req.send());
         _decode(r);
+        bump();
       });
 }

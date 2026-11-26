@@ -18,7 +18,7 @@ class JobBoardApp extends StatelessWidget {
         title: 'JobBoard',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo), useMaterial3: true),
-        home: const BoardScreen(),
+        home: const HomeShell(),
       );
 }
 
@@ -90,19 +90,64 @@ class AsyncListState extends State<AsyncList> {
 
 // ---------- area pubblica (candidato) ----------
 
-class BoardScreen extends StatefulWidget {
-  const BoardScreen({super.key});
+/// Struttura principale: "Annunci" (candidato, senza login) e "Azienda" (login / area riservata).
+class HomeShell extends StatefulWidget {
+  const HomeShell({super.key});
   @override
-  State<BoardScreen> createState() => _BoardScreenState();
+  State<HomeShell> createState() => _HomeShellState();
 }
 
-class _BoardScreenState extends State<BoardScreen> {
-  final _list = GlobalKey<AsyncListState>();
+class _HomeShellState extends State<HomeShell> {
+  int _tab = 0;
+  bool _wasLoggedIn = Api.instance.loggedIn;
 
-  void _open(Widget w) async {
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => w));
-    _list.currentState?.reload();
+  @override
+  void initState() {
+    super.initState();
+    Api.instance.addListener(_onApi);
   }
+
+  @override
+  void dispose() {
+    Api.instance.removeListener(_onApi);
+    super.dispose();
+  }
+
+  void _onApi() {
+    final now = Api.instance.loggedIn;
+    // logout (o sessione scaduta): si torna alla schermata pubblica
+    if (_wasLoggedIn && !now && _tab != 0) setState(() => _tab = 0);
+    _wasLoggedIn = now;
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: IndexedStack(index: _tab, children: const [BoardScreen(), CompanyTab()]),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: _tab,
+          onDestinationSelected: (i) {
+            setState(() => _tab = i);
+            Api.instance.bump(); // ricarica gli elenchi
+          },
+          destinations: const [
+            NavigationDestination(icon: Icon(Icons.work_outline), selectedIcon: Icon(Icons.work), label: 'Annunci'),
+            NavigationDestination(icon: Icon(Icons.business_outlined), selectedIcon: Icon(Icons.business), label: 'Azienda'),
+          ],
+        ),
+      );
+}
+
+class CompanyTab extends StatelessWidget {
+  const CompanyTab({super.key});
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Api.instance,
+        builder: (_, _) => Api.instance.loggedIn ? const DashboardScreen() : const LoginScreen(),
+      );
+}
+
+class BoardScreen extends StatelessWidget {
+  const BoardScreen({super.key});
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -112,29 +157,25 @@ class _BoardScreenState extends State<BoardScreen> {
             IconButton(
               tooltip: 'Impostazioni server',
               icon: const Icon(Icons.settings),
-              onPressed: () => _open(const SettingsScreen()),
-            ),
-            ListenableBuilder(
-              listenable: Api.instance,
-              builder: (_, _) => TextButton.icon(
-                onPressed: () => _open(Api.instance.loggedIn ? const DashboardScreen() : const LoginScreen()),
-                icon: const Icon(Icons.business),
-                label: Text(Api.instance.loggedIn ? 'La mia area' : 'Aziende'),
-              ),
+              onPressed: () =>
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
             ),
           ],
         ),
-        body: AsyncList(
-          key: _list,
-          load: Api.instance.jobs,
-          emptyText: 'Nessun annuncio pubblicato',
-          itemBuilder: (c, j) => Card(
-            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: ListTile(
-              title: Text(j['title'], style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text('${j['companyName']}${(j['location'] ?? '') == '' ? '' : ' · ${j['location']}'}'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => _open(JobDetailScreen(job: j)),
+        body: ListenableBuilder(
+          listenable: Api.instance,
+          builder: (_, _) => AsyncList(
+            key: ValueKey('board-${Api.instance.revision}'),
+            load: Api.instance.jobs,
+            emptyText: 'Nessun annuncio pubblicato',
+            itemBuilder: (c, j) => Card(
+              margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: ListTile(
+                title: Text(j['title'], style: const TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: Text('${j['companyName']}${(j['location'] ?? '') == '' ? '' : ' · ${j['location']}'}'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => JobDetailScreen(job: j))),
+              ),
             ),
           ),
         ),
@@ -344,8 +385,6 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _busy = true);
     try {
       await Api.instance.login(_email.text.trim(), _password.text);
-      if (!mounted) return;
-      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const DashboardScreen()));
     } on ApiException catch (e) {
       if (mounted) snack(context, e.message);
     } finally {
@@ -355,7 +394,16 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Accesso aziende')),
+        appBar: AppBar(
+          title: const Text('Accesso aziende'),
+          actions: [
+            IconButton(
+              tooltip: 'Impostazioni server',
+              icon: const Icon(Icons.settings),
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
+            ),
+          ],
+        ),
         body: ListView(padding: const EdgeInsets.all(16), children: [
           TextField(
               controller: _email,
@@ -455,30 +503,8 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  final _list = GlobalKey<AsyncListState>();
-
-  @override
-  void initState() {
-    super.initState();
-    Api.instance.addListener(_guard);
-  }
-
-  @override
-  void dispose() {
-    Api.instance.removeListener(_guard);
-    super.dispose();
-  }
-
-  // Se la sessione scade/viene chiusa l'area riservata non è più accessibile.
-  void _guard() {
-    if (!Api.instance.loggedIn && mounted) Navigator.popUntil(context, (r) => r.isFirst);
-  }
-
   Future<void> _logout() async {
-    await Api.instance.logout();
-    if (mounted) {
-      Navigator.popUntil(context, (r) => r.isFirst);
-    }
+    await Api.instance.logout(); // la shell torna alla sezione "Annunci"
   }
 
   @override
@@ -489,25 +515,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
             IconButton(tooltip: 'Logout', icon: const Icon(Icons.logout), onPressed: _logout),
           ],
         ),
-        body: AsyncList(
-          key: _list,
-          load: Api.instance.myJobs,
-          emptyText: 'Non hai ancora pubblicato annunci',
-          itemBuilder: (c, j) {
-            final n = j['applicationsCount'] ?? 0;
-            return Card(
-              margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: ListTile(
-                title: Text(j['title'], style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text('${fmtDate(j['createdAt'])} · $n candidatur${n == 1 ? 'a' : 'e'}'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () async {
-                  await Navigator.push(c, MaterialPageRoute(builder: (_) => ApplicationsScreen(job: j)));
-                  _list.currentState?.reload();
-                },
-              ),
-            );
-          },
+        body: ListenableBuilder(
+          listenable: Api.instance,
+          builder: (_, _) => AsyncList(
+            key: ValueKey('my-${Api.instance.revision}'),
+            load: Api.instance.myJobs,
+            emptyText: 'Non hai ancora pubblicato annunci',
+            itemBuilder: (c, j) {
+              final n = j['applicationsCount'] ?? 0;
+              return Card(
+                margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: ListTile(
+                  title: Text(j['title'], style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text('${fmtDate(j['createdAt'])} · $n candidatur${n == 1 ? 'a' : 'e'}'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => ApplicationsScreen(job: j))),
+                ),
+              );
+            },
+          ),
         ),
         floatingActionButton: FloatingActionButton.extended(
           icon: const Icon(Icons.add),
@@ -515,10 +541,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           onPressed: () async {
             final created = await Navigator.push<bool>(
                 context, MaterialPageRoute(builder: (_) => const CreateJobScreen()));
-            if (created == true) {
-              _list.currentState?.reload();
-              if (context.mounted) snack(context, 'Annuncio pubblicato');
-            }
+            if (created == true && context.mounted) snack(context, 'Annuncio pubblicato');
           },
         ),
       );
